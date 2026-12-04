@@ -1,0 +1,33 @@
+# 独立硬化容器沙盒部署样例：只读根文件系统、丢弃全部内核能力、无宿主机卷挂载。
+# 启动前请设置环境变量：AFFINE_BASE_URL、AFFINE_WORKSPACE_ID、AFFINE_TOKEN、PLUGIN_ACCESS_TOKEN。
+services:
+  affine-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "256m"
+    cpus: "0.5"
+    pids_limit: 64
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      AFFINE_BASE_URL: "${AFFINE_BASE_URL:?请设置 AFFINE_BASE_URL}"
+      AFFINE_WORKSPACE_ID: "${AFFINE_WORKSPACE_ID:?请设置 AFFINE_WORKSPACE_ID}"
+      AFFINE_TOKEN: "${AFFINE_TOKEN:?请设置 AFFINE_TOKEN}"
+      AFFINE_MIN_QUIET_SECONDS: "${AFFINE_MIN_QUIET_SECONDS:-300}"
+      AFFINE_MAX_DOCS: "${AFFINE_MAX_DOCS:-100}"
+      AFFINE_TIMEOUT_SECONDS: "${AFFINE_TIMEOUT_SECONDS:-30}"
+      AFFINE_CONCURRENCY: "${AFFINE_CONCURRENCY:-4}"
+      PLUGIN_HOST: "0.0.0.0"
+      PLUGIN_PORT: "8765"
+      PLUGIN_ACCESS_TOKEN: "${PLUGIN_ACCESS_TOKEN:?非回环监听必须设置 PLUGIN_ACCESS_TOKEN}"
+      PLUGIN_ALLOWED_ORIGINS: "${PLUGIN_ALLOWED_ORIGINS:-}"
+    restart: unless-stopped

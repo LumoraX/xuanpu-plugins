@@ -1,0 +1,73 @@
+# 玄圃（xuanpu/v1）连接器接入参考片段。
+# 将下方 connectors 条目复制到业务包 xuanpu.yaml 的 spec.connectors 下使用；
+# 用户设置表单见同目录伴生文件 settings.schema.json（遵循 xuanpu/v1 extra="forbid"，不写入清单内）。
+#
+# 方式一（默认启用）：stdio —— 跑在玄圃内置连接器沙盒中。
+# 注意：xuanpu/v1 要求 EnvValue.value 严格为字符串，数值配置必须加引号；密钥名须小写连字符。
+connectors:
+  - name: affine-sync
+    transport: stdio
+    command: ["affine-sync-mcp", "--transport", "stdio"]
+    env:
+      AFFINE_BASE_URL: { value: "https://app.affine.pro" }
+      AFFINE_WORKSPACE_ID: { value: "your-workspace-id" }
+      AFFINE_TOKEN: { secret: affine-token }
+      AFFINE_MIN_QUIET_SECONDS: { value: "300" }
+      AFFINE_MAX_DOCS: { value: "100" }
+      AFFINE_TIMEOUT_SECONDS: { value: "30" }
+      AFFINE_CONCURRENCY: { value: "4" }
+    effect: read
+    tools:
+      - name: affine_capabilities
+        effect: read
+        displayName:
+          zh-CN: 探测 AFFiNE 能力
+          en-US: Probe AFFiNE Capabilities
+      - name: affine_list_docs
+        effect: read
+        displayName:
+          zh-CN: 列出 AFFiNE 文档
+          en-US: List AFFiNE Docs
+      - name: affine_read_doc
+        effect: read
+        displayName:
+          zh-CN: 读取 AFFiNE 文档
+          en-US: Read AFFiNE Doc
+      - name: affine_diff_sync
+        effect: read
+        displayName:
+          zh-CN: 增量幂等同步 AFFiNE
+          en-US: Diff Sync AFFiNE Docs
+
+# 方式二（独立容器沙盒推荐）：remote —— 连接独立部署的硬化 Docker 容器（POST /mcp）。
+# 使用方式二时，请注释掉上面的 stdio 块以避免连接器重名；timeoutSeconds 建议设 180 秒以覆盖批量拉取。
+# connectors:
+#   - name: affine-sync
+#     transport: remote
+#     url: https://affine-sync.internal.example.com/mcp
+#     auth:
+#       type: bearer
+#       secret: affine-sync-access-token
+#     timeoutSeconds: 180
+#     effect: read
+#     tools:
+#       - name: affine_capabilities
+#         effect: read
+#         displayName:
+#           zh-CN: 探测 AFFiNE 能力
+#           en-US: Probe AFFiNE Capabilities
+#       - name: affine_list_docs
+#         effect: read
+#         displayName:
+#           zh-CN: 列出 AFFiNE 文档
+#           en-US: List AFFiNE Docs
+#       - name: affine_read_doc
+#         effect: read
+#         displayName:
+#           zh-CN: 读取 AFFiNE 文档
+#           en-US: Read AFFiNE Doc
+#       - name: affine_diff_sync
+#         effect: read
+#         displayName:
+#           zh-CN: 增量幂等同步 AFFiNE
+#           en-US: Diff Sync AFFiNE Docs

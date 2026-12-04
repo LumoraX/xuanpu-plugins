@@ -30,7 +30,7 @@ xuanpu-plugins/
 
 | 插件 | 目录 | 形态 | 状态 | 设计规格 |
 | --- | --- | --- | --- | --- |
-| `affine-sync` | `plugins/affine-sync/` | 只读单向幂等同步 MCP 数据源（桥接 AFFiNE 官方 MCP） | 规格已定稿 | [AFFiNE 同步插件规格](docs/superpowers/specs/2026-12-04-affine-sync-mcp-plugin-design.md) |
+| `affine-sync` | `plugins/affine-sync/` | 只读单向幂等同步 MCP 数据源（桥接 AFFiNE 官方 MCP） | 可用（v0.1.0） | [AFFiNE 同步插件规格](docs/superpowers/specs/2026-12-04-affine-sync-mcp-plugin-design.md) |
 
 ## 文档导航
 

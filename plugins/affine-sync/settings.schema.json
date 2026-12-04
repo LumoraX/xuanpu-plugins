@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LumoraX/xuanpu-plugins/plugins/affine-sync/settings.schema.json",
+  "title": "AFFiNE 单向幂等同步插件设置",
+  "description": "配置 AFFiNE 实例连接、MCP Bearer Token 以及编辑冷静期与并发上限。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "affine_base_url",
+    "workspace_id",
+    "affine_token"
+  ],
+  "properties": {
+    "affine_base_url": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 8,
+      "maxLength": 2048,
+      "pattern": "^https?://[^\\s/@]+(?::[0-9]{1,5})?(?:/[^\\s?#]*)?$",
+      "x-label": {
+        "zh-CN": "AFFiNE 服务地址",
+        "en-US": "AFFiNE Base URL"
+      },
+      "x-description": {
+        "zh-CN": "AFFiNE 实例根地址（如 https://app.affine.pro 或自托管 HTTPS 域名；非回环 HTTP 需部署开关显式允许）",
+        "en-US": "Base URL of the AFFiNE instance (e.g. https://app.affine.pro or self-hosted HTTPS origin)"
+      },
+      "x-env": "AFFINE_BASE_URL",
+      "x-secret": false,
+      "x-group": "connection"
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "x-label": {
+        "zh-CN": "Workspace ID",
+        "en-US": "Workspace ID"
+      },
+      "x-description": {
+        "zh-CN": "要同步的 AFFiNE 工作空间标识（位于工作空间 URL 中）",
+        "en-US": "Target AFFiNE workspace identifier"
+      },
+      "x-env": "AFFINE_WORKSPACE_ID",
+      "x-secret": false,
+      "x-group": "connection"
+    },
+    "affine_token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "writeOnly": true,
+      "x-label": {
+        "zh-CN": "AFFiNE MCP Token",
+        "en-US": "AFFiNE MCP Bearer Token"
+      },
+      "x-description": {
+        "zh-CN": "在 AFFiNE 工作空间设置 → Integrations → MCP Server 生成的 Bearer Token（aff_mcp_v1.*）；仅加密保存，不回显明文",
+        "en-US": "Workspace-scoped Bearer token (aff_mcp_v1.*) from AFFiNE MCP Server settings; stored encrypted and never echoed"
+      },
+      "x-env": "AFFINE_TOKEN",
+      "x-secret": true,
+      "x-group": "connection"
+    },
+    "min_quiet_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400,
+      "default": 300,
+      "x-label": {
+        "zh-CN": "编辑冷静期（秒）",
+        "en-US": "Minimum Quiet Window (seconds)"
+      },
+      "x-description": {
+        "zh-CN": "文档最近一次编辑距今未满该秒数时暂缓同步，避免编写过程中高频触发管家分析；设为 0 表示立即同步",
+        "en-US": "Defer syncing documents edited within the last N seconds to avoid noisy triggers; set 0 for immediate sync"
+      },
+      "x-env": "AFFINE_MIN_QUIET_SECONDS",
+      "x-secret": false,
+      "x-group": "sync"
+    },
+    "max_docs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100,
+      "x-label": {
+        "zh-CN": "单次最大同步文档数",
+        "en-US": "Max Docs per Sync"
+      },
+      "x-description": {
+        "zh-CN": "单次 affine_diff_sync 最多读取并比对的文档数量上限",
+        "en-US": "Maximum number of documents evaluated per affine_diff_sync call"
+      },
+      "x-env": "AFFINE_MAX_DOCS",
+      "x-secret": false,
+      "x-group": "sync"
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 120,
+      "default": 30,
+      "x-label": {
+        "zh-CN": "上游请求超时（秒）",
+        "en-US": "Upstream Request Timeout (seconds)"
+      },
+      "x-description": {
+        "zh-CN": "单次调用上游 AFFiNE MCP 端点的网络超时时间",
+        "en-US": "Timeout in seconds for a single upstream AFFiNE MCP request"
+      },
+      "x-env": "AFFINE_TIMEOUT_SECONDS",
+      "x-secret": false,
+      "x-group": "advanced"
+    },
+    "concurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16,
+      "default": 4,
+      "x-label": {
+        "zh-CN": "拉取并发上限",
+        "en-US": "Fetch Concurrency"
+      },
+      "x-description": {
+        "zh-CN": "单次同步并发读取上游 AFFiNE 文档的最大协程数",
+        "en-US": "Maximum concurrent document reads against upstream AFFiNE MCP"
+      },
+      "x-env": "AFFINE_CONCURRENCY",
+      "x-secret": false,
+      "x-group": "advanced"
+    }
+  }
+}

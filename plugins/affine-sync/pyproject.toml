@@ -1,0 +1,54 @@
+[project]
+name = "xuanpu-plugin-affine-sync"
+version = "0.1.0"
+description = "独立、无状态的 AFFiNE 单向幂等同步 MCP 数据源插件"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anyio>=4.0",
+    "httpx>=0.27",
+    "pydantic>=2.6",
+    "starlette>=0.38",
+    "uvicorn>=0.29",
+]
+
+[project.scripts]
+affine-sync-mcp = "affine_sync.cli:main"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23",
+    "mypy>=1.10",
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/affine_sync"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "ASYNC", "S", "B", "C4", "RET", "SIM", "TC"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S104", "S105", "S106", "S107"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
