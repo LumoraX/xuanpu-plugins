@@ -406,7 +406,7 @@ xuanpu-plugins/
 3. **情况 C：有新内容/元数据变更且 `quiet > 0`**：
    - 记当前候选签名 `cand = (content_sha256, meta_sha256)`，旧待稳定记录 `prev = pending_hashes.get(doc_id)`，判断候选是否与 `prev` 一致：`same_as_prev = prev is not None and prev.sha256 == content_sha256 and (prev.meta_sha256 is None or prev.meta_sha256 == meta_sha256)`。
    - **路径 C1（上游提供了有效的 `updated_at`）**：
-     - 防陈旧时间戳守卫：若 `prev is not None`、内容/元数据相对 `prev` 已变化（`not same_as_prev`）但上游 `updated_at <= prev.first_seen_at`（上游时间戳未随编辑推进），则退回路径 C2 用 `now` 重置计时，避免提前释出半成品；
+     - 防陈旧时间戳守卫：若 `prev is not None` 且满足 `((not same_as_prev and updated_at <= prev.first_seen_at) or (same_as_prev and updated_at < prev.first_seen_at))`（即内容/元数据相对 `prev` 变化而上游时间戳未推进，或此前已退回 C2 记下了更新的 `first_seen_at` 而上游仍返回陈旧时间戳），则转入路径 C2（变化时以 `now` 重置计时，未变化时继续以 `prev.first_seen_at` 计满冷静期），避免提前释出半成品；
      - 否则计算 `elapsed = max(0.0, (now - updated_at).total_seconds())`：
        - 若 `elapsed < quiet`：归入 `deferred`（`reason = "quiet_window_active"`，`updated_at = iso(updated_at)`，`retry_after_seconds = ceil(quiet - elapsed)`）；`next_hashes` / `next_fingerprints` 保持旧值不变（新建文档不写入）；`next_pending[doc_id] = {sha256: content_sha256, meta_sha256: meta_sha256, first_seen_at: iso(updated_at)}`；
        - 若 `elapsed >= quiet`：冷静期已满，晋升入 `created` / `updated`，更新 `next_hashes[doc_id]` 与 `next_fingerprints[doc_id]`，清除 `next_pending[doc_id]`。
@@ -416,7 +416,7 @@ xuanpu-plugins/
        - `next_pending[doc_id] = {sha256: content_sha256, meta_sha256: meta_sha256, first_seen_at: iso(now)}`；`next_hashes` / `next_fingerprints` 保持旧值不变；
      - 若 `same_as_prev`：
        - 计算 `elapsed = max(0.0, (now - prev.first_seen_at).total_seconds())`；
-       - 若 `elapsed < quiet`：继续留在 `deferred`（`reason = "settling_without_timestamp"`，`updated_at = None`，`retry_after_seconds = ceil(quiet - elapsed)`），保持 `next_pending[doc_id] = prev`；
+       - 若 `elapsed < quiet`：继续留在 `deferred`（`reason = "settling_without_timestamp"`，`updated_at = None`，`retry_after_seconds = ceil(quiet - elapsed)`），并写回规范化记录 `next_pending[doc_id] = {sha256: content_sha256, meta_sha256: meta_sha256, first_seen_at: iso(prev.first_seen_at)}`（自动补齐旧格式缺失的 `meta_sha256`）；
        - 若 `elapsed >= quiet`：内容与元数据已连续稳定满冷静期，晋升入 `created` / `updated`，更新 `next_hashes[doc_id]` 与 `next_fingerprints[doc_id]`，清除 `next_pending[doc_id]`。
 4. **情况 D：单篇读取发生非 NotFound 错误**（如超时、5xx、`DOC_TOO_LARGE`）：
    - 收入 `errors[]`；
@@ -505,7 +505,7 @@ xuanpu-plugins/
    - 同一文档连续两次 `affine_diff_sync`，首轮进 `created`，次轮进 `unchanged` 且 `next_hashes` / `next_fingerprints` 完全一致；
    - 将 `next_fingerprints` 回传给下一轮 `known_hashes`，仅修改标题/标签时正确产出 `change_kind: "metadata_only"` 与 `content_len_delta: 0`，修改正文时正确计算 `content_len_delta`。
 2. **编辑冷静期防抖（含所有边界）**：
-   - 有 `updated_at`：未满 `min_quiet_seconds` 归入 `deferred`（`quiet_window_active`），满冷静期后晋升；若内容已变但 `updated_at` 未推进，触发防陈旧时间戳守卫不提前释出；
+   - 有 `updated_at`：未满 `min_quiet_seconds` 归入 `deferred`（`quiet_window_active`），满冷静期后晋升；若内容已变但 `updated_at` 未推进，触发防陈旧时间戳守卫退回 C2，且在后续轮次上游仍返回该陈旧时间戳时继续停留 `deferred`，直到距退回时刻满 `min_quiet_seconds` 才晋升（3 轮完整验证）；
    - 无 `updated_at`：首轮进 `deferred`（`settling_without_timestamp`）并写 `next_pending`；中途正文或元数据继续变化则重置计时；连续稳定满冷静期后晋升并清 `next_pending`；
    - 负时钟偏移（`updated_at > now` 或 `first_seen_at > now`）钳位为 0 不报错；
    - 草稿在 `pending_hashes` 中尚未落盘即被删除，全量同步时清理孤儿 `next_pending` 且不误报 `missing`；
