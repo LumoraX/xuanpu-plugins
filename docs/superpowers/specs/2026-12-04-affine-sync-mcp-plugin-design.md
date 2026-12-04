@@ -107,7 +107,7 @@ xuanpu-plugins/
 
 | 字段名 | JSON 类型 | 校验约束 | 默认值 | `x-env` | `x-secret` / `writeOnly` | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `affine_base_url` | `string` | 必填，`https://` 或开发 `http://`，无用户名/口令、无 `?query` / `#fragment`、无空白与控制字符；自动剥离末尾 `/` | — | `AFFINE_BASE_URL` | `false` | AFFiNE 实例根地址（如 `https://app.affine.pro` 或自托管域名，允许干净子路径前缀） |
+| `affine_base_url` | `string` | 必填，`https://`（仅回环地址 `localhost`/`127.0.0.1`/`::1` 默认允许 `http://`；非回环 `http://` 需显式部署变量 `AFFINE_ALLOW_INSECURE_HTTP=true` 才放行），无用户名/口令、无 `?query` / `#fragment`、无空白与控制字符；自动剥离末尾 `/` | — | `AFFINE_BASE_URL` | `false` | AFFiNE 实例根地址（如 `https://app.affine.pro` 或自托管域名，允许干净子路径前缀） |
 | `workspace_id` | `string` | 必填，`^[A-Za-z0-9_-]{1,128}$` | — | `AFFINE_WORKSPACE_ID` | `false` | 要同步的 AFFiNE Workspace ID |
 | `affine_token` | `string` | 必填，`1..4096` 字符，**禁止 `\r`、`\n`、`\x00` 与其他 ASCII 控制字符**（防 HTTP 头注入） | — | `AFFINE_TOKEN` | **`true`** | AFFiNE MCP Bearer Token（`aff_mcp_v1.*`）；宿主存进 `SecretVault`，界面只写不回显 |
 | `min_quiet_seconds` | `integer` | `0 <= v <= 86400` | `300` | `AFFINE_MIN_QUIET_SECONDS` | `false` | 编辑冷静期（秒）：文档最后修改未满此时长则暂缓同步；`0` 表示立即同步 |
@@ -115,13 +115,16 @@ xuanpu-plugins/
 | `timeout_seconds` | `integer` | `5 <= v <= 120` | `30` | `AFFINE_TIMEOUT_SECONDS` | `false` | 单次上游 MCP 请求超时（秒） |
 | `concurrency` | `integer` | `1 <= v <= 16` | `4` | `AFFINE_CONCURRENCY` | `false` | 拉取文档正文的并发上限 |
 
-### 3.2 独立容器 HTTP 服务端部署配置（`HttpServerConfig`，仅 `--transport http` 使用）
+### 3.2 独立容器 HTTP 服务端与安全部署配置（`HttpServerConfig` 及部署开关）
 由运维/容器编排注入（不暴露在用户级 `settings.schema.json` 中）：
-- `PLUGIN_HOST`：监听地址，默认 `127.0.0.1`。
+- `AFFINE_ALLOW_INSECURE_HTTP`：布尔值，默认 `false`。为 `false` 时，非回环地址的 `http://` `AFFINE_BASE_URL` 在启动阶段立即 fail-fast（退出码 2），防止生产误配明文传输 `AFFINE_TOKEN`。
+- `PLUGIN_HOST`：监听地址（仅 `--transport http`），默认 `127.0.0.1`。
 - `PLUGIN_PORT`：监听端口，默认 `8765`（`1..65535`）。
-- `PLUGIN_ACCESS_TOKEN`：下游客户端访问 `POST /mcp` 的 Bearer 密钥（同 `affine_token` 禁止控制字符，进入 `Redactor` 按值脱敏）。**当 `PLUGIN_HOST` 为任何非回环地址（非 `127.0.0.1` / `::1` / `localhost`）且未配置 `PLUGIN_ACCESS_TOKEN` 时，CLI 启动阶段立即 fail-fast（退出码 2），拒绝以无鉴权裸奔形态启动。**
+- `PLUGIN_ACCESS_TOKEN`：下游客户端访问 `POST /mcp` 的 Bearer 密钥（同 `affine_token` 禁止控制字符，使用 `pydantic.SecretStr` 承载并进入 `Redactor` 按值脱敏）。**当 `PLUGIN_HOST` 为任何非回环地址（非 `127.0.0.1` / `::1` / `localhost`）且未配置 `PLUGIN_ACCESS_TOKEN` 时，CLI 启动阶段立即 fail-fast（退出码 2），拒绝以无鉴权裸奔形态启动。**
 - `PLUGIN_ALLOWED_ORIGINS`：逗号分隔的允许浏览器 `Origin` 白名单（默认空：无 `Origin` 头的非浏览器客户端放行；带 `Origin` 头但不在白名单中的请求一律 `403 Forbidden`，防 DNS rebinding）。
 - `PLUGIN_MAX_REQUEST_BYTES`：入站 `POST /mcp` 请求体上限，默认 `4 * 1024 * 1024`（4 MiB），超限返回 `413 Payload Too Large`。
+
+> **配置防泄密约束**：`AffineSyncConfig` 与 `HttpServerConfig` 一律设置 `ConfigDict(extra="forbid", hide_input_in_errors=True)`，敏感字段使用 `pydantic.SecretStr`；启动校验失败时绝不在异常或 `stderr` 中输出任何原始 `input_value`。
 
 ### 3.3 自定义扩展属性约定（供子项目 2 玄圃宿主通用识别）
 `settings.schema.json` 中每个属性均带标准中英双语展示元数据：
@@ -149,19 +152,26 @@ xuanpu-plugins/
   - 成功：`{"content": [{"type": "text", "text": "<compact JSON>"}], "structuredContent": {...}, "isError": false}`
   - 工具级业务错误：`{"content": [{"type": "text", "text": "<compact JSON>"}], "structuredContent": {"error": {"code": "...", "message": "...", "retryable": false, "details": {...}}}, "isError": true}`
   - 协议级入参非法（缺必填、类型错、越界、互斥参数同传）：返回标准 JSON-RPC error `code: -32602`。
-- **`stdio` 传输（`transports/stdio.py`）**：按行读取 UTF-8 JSON-RPC 2.0 消息（单行上限 4 MiB），逐行写出单行 JSON 响应到 `stdout`；全部日志（已脱敏）只写 `stderr`，严禁污染 `stdout`。
+- **`stdio` 传输（`transports/stdio.py`）**：使用有界分块读取（单帧上限 4 MiB，禁止无界 `readline()` 防止无换行超长输入导致 OOM）；若单行超出 4 MiB，立刻切入丢弃模式持续跳过直至下一个 `\n`（不保留超限字节，不把残留尾段误解析为下一帧），输出 JSON-RPC `-32600` 错误。全部日志（已脱敏）只写 `stderr`，严禁污染 `stdout`。
 - **`Streamable HTTP` 传输（`transports/http.py`）**：
+  - 所有 `/mcp` 方法（`POST`、`GET`、`DELETE`）统一先经过 `Origin` 白名单检查（未命中返回 `403 Forbidden`）与 `PLUGIN_ACCESS_TOKEN` Bearer 常量时间校验（`hmac.compare_digest`，失败返回 `401 Unauthorized`）；
   - `POST /mcp`：
-    1. 检查 `Origin` 头（若存在且不在 `PLUGIN_ALLOWED_ORIGINS` 白名单中，返回 `403 Forbidden`）；
-    2. 若配置了 `PLUGIN_ACCESS_TOKEN`，使用 `hmac.compare_digest` 校验 `Authorization: Bearer <token>`，失败返回 `401 Unauthorized`；
-    3. 流式检查请求体字节数，超 `PLUGIN_MAX_REQUEST_BYTES` 返回 `413 Payload Too Large`；
-    4. 解析单个 JSON-RPC 请求或通知：通知返回 `202 Accepted`；请求返回 `application/json` 响应并携带 `MCP-Protocol-Version` 响应头。
-  - `GET /mcp`：返回 `405 Method Not Allowed`（本插件为纯无状态请求-响应模式，符合 MCP Streamable HTTP 规范）。
+    1. 校验 `Content-Type` 媒体类型为 `application/json`（忽略 `charset=utf-8` 等参数），否则返回 `415 Unsupported Media Type`；
+    2. 校验 `Accept` 头（允许包含 `application/json`、`*/*` 或省略；明显不兼容如仅 `text/html` 返回 `406 Not Acceptable`）；
+    3. 若携带 `MCP-Protocol-Version` 请求头且不在支持集合（`2025-03-26`、`2024-11-05`），返回 `400 Bad Request`；
+    4. 先按 `Content-Length` 预检，并在 `request.stream()` 分块读取时持续计数，任一处超过 `PLUGIN_MAX_REQUEST_BYTES` 立即返回 `413 Payload Too Large`；
+    5. 解析 JSON：非法 JSON 返回 `400` + JSON-RPC `-32700`；JSON-RPC batch 数组或非对象返回 `400` + JSON-RPC `-32600`；合法通知返回 `202 Accepted`；合法请求返回 `200 OK` (`application/json`) 并携带 `MCP-Protocol-Version` 响应头。
+  - `GET /mcp` 与 `DELETE /mcp`：通过 `Origin` 与 Bearer 校验后统一返回 `405 Method Not Allowed`（带 `Allow: POST`），声明纯无状态服务端不支持推送流或有状态会话销毁（兼容 `taifeng.McpHttpClient.close()` 的 `DELETE` 清理调用）。
   - `GET /healthz`：返回 `200 OK` 与 `{"status": "ok", "plugin": "affine-sync", "version": "..."}`（不含任何凭据或上游敏感信息）。
 
 ### 4.2 通用字段校验约束
-- **`doc_id` 校验规则**（统一用于 `affine_read_doc`、`doc_ids`、`known_hashes` 键与 `pending_hashes` 键）：非空字符串，`1..256` 字符，禁止空白字符与 ASCII 控制字符（`[\s\x00-\x1f\x7f]`）。
-- **`source_url` 合成规则**：`f"{affine_base_url}/workspace/{quote(workspace_id, safe='')}/{quote(doc_id, safe='')}"`（优先使用上游返回的合法同源 URL，否则按此公式安全编码合成）。
+- **`doc_id` 校验规则**（统一用于 `affine_read_doc`、`doc_ids`、`known_hashes` 键与 `pending_hashes` 键，以及校验上游返回的 `doc_id`）：非空字符串，`1..256` 字符，禁止空白字符与 ASCII 控制字符（`[\s\x00-\x1f\x7f]`）。
+- **`known_hashes` 与 `pending_hashes` 规模与字段校验**（防 DoS / 内存放大与类型异常，违反一律返回 `-32602`）：
+  - `len(known_hashes) <= 10_000`、`len(pending_hashes) <= 10_000`；
+  - 所有哈希字符串（`content_sha256`、`meta_sha256`、`sha256`）须为 `1..128` 字符的非空白 ASCII 字符串；
+  - 扩展指纹中的 `content_length` 若提供须为非负整数（`>= 0`）；
+  - `pending_hashes[*].first_seen_at` 须为**带时区信息**的合法 ISO-8601 时间字符串（拒绝 naive 字符串以免减法抛出 `TypeError`）。
+- **`source_url` 合成与校验规则**：若上游返回的 `source_url` 经解析与 `expected_origin` 精确同源且不含 `user:pass@`、空白与控制字符，则采用之；否则降级为安全编码合成地址 `f"{affine_base_url}/workspace/{quote(workspace_id, safe='')}/{quote(doc_id, safe='')}"`。
 
 ### 4.3 工具定义（全部只读、幂等）
 所有工具均声明 MCP `annotations`: `{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}`。
@@ -339,34 +349,51 @@ xuanpu-plugins/
 
 ### 5.1 上游通信协议（`upstream_mcp.py`）
 - 端点：`{affine_base_url}/api/workspaces/{workspace_id}/mcp`
+- 客户端基线：`httpx.AsyncClient(follow_redirects=False, trust_env=False)`（显式关闭 `trust_env`，禁止静默读取宿主 `HTTP_PROXY`/`HTTPS_PROXY`/`~/.netrc`）。
 - 请求头：
   - `Content-Type: application/json`
   - `Accept: application/json, text/event-stream`
   - `Authorization: Bearer <affine_token>`（仅在同源校验通过时注入）
   - 握手返回 `Mcp-Session-Id` 时，在后续请求中带回；协商完成后附带 `MCP-Protocol-Version`。
-- **会话过期自动重握手（MCP `2025-03-26`）**：携带 `Mcp-Session-Id` 发请求时若上游返回 HTTP `404`（会话已失效），清掉旧 `Mcp-Session-Id` 并自动重新 `initialize` 一次后重试该只读请求（单次调用最多重握手 1 次）；**绝不**将 MCP 会话 404 误判为 `DOC_NOT_FOUND`。
-- 响应解析与流式大小守卫：使用 `httpx` 流式读取响应体，累计字节数超过 `MAX_DOC_BYTES`（20 MiB）立即中止流并抛 `DocTooLargeError`（避免在内存里先完整缓冲超大报文）；同时支持 `application/json` 和 `text/event-stream` SSE 事件流。
+- **并发单飞初始化与会话 404 恢复（防惊群）**：
+  - 客户端持有 `anyio.Lock`（`_session_lock`）与单调递增代次 `_session_generation: int`；
+  - 首次惰性握手在 `_session_lock` 内执行；
+  - 每次请求前快照 `gen = self._session_generation`。若携带 `Mcp-Session-Id` 时上游返回 HTTP `404`（会话已失效），进入 `_session_lock`：仅当 `self._session_generation == gen` 时清空旧会话并重新 `initialize`、递增 `_session_generation`；并发同批其他收到 404 的协程直接复用新会话重试（单次业务调用最多重试 1 次）。**绝不**将 MCP 会话 404 误判为 `DOC_NOT_FOUND`。
+- **响应解析与流式大小守卫**：
+  - 使用 `httpx` 流式读取响应体，累计字节数超过 `MAX_DOC_BYTES`（20 MiB）立即中止流并抛 `DocTooLargeError`（避免在内存里先完整缓冲超大报文）；
+  - `application/json` 响应直接解析 JSON-RPC 2.0 报文；
+  - `text/event-stream`（SSE）响应按 `data:` 事件逐条解码，忽略注释行、交错的 `notifications/*` 通知与其他 `id` 消息，直到读到与当前请求 `id` 匹配的 JSON-RPC 响应为止；若 SSE 流在匹配响应到达前 EOF 或出现非法帧，立即抛 `UPSTREAM_PROTOCOL_ERROR`。
 
-### 5.2 动态能力探测（`discovery.py`）
-因 AFFiNE 不同版本内置 MCP 暴露的工具名可能存在演进差异，插件按如下顺序探测并映射（结果按上游连接生命周期缓存，出错时主动失效重探）：
+### 5.2 动态能力探测、上游解码与错误分类（`discovery.py`）
+因 AFFiNE 不同版本内置 MCP 暴露的工具名与返回格式存在演进差异，插件在探测与解码层执行严格契约（结果按上游连接生命周期缓存，出错时主动失效重探）：
 
-1. **枚举能力识别**：
-   - 在 `tools/list` 中查找文档列举工具（按规范名优先匹配：`list_docs`、`list_documents`、`get_docs`、`workspace_list_docs`），记录其实际参数名（如 `limit`、`cursor`）。
-   - 探测 `resources/list`（若服务端声明 `capabilities.resources`），识别形如 `affine://...` 或带 `docId` 元数据的文档资源。
-2. **检索能力识别**：
-   - 匹配 `doc_search`、`doc_keyword_search`、`keyword_search`、`search_docs`、`doc_semantic_search` 等工具名及其 `query` 参数名。
-3. **读取能力识别**：
-   - 匹配 `read_document`、`get_doc`、`read_doc`、`get_document` 及其 ID 参数名（如 `docId`、`doc_id`、`id`）；若上述工具缺失但 `resources/read` 可用，回退到 `resources/read`。
-   - 若上游连读取能力都探测不到，显式报错 `UPSTREAM_UNSUPPORTED_CAPABILITY`。
+1. **工具与资源探测**：
+   - **枚举能力**：在 `tools/list` 中匹配文档列举工具（`list_docs`、`list_documents`、`get_docs`、`workspace_list_docs`），记录其实际参数名（如 `limit`、`cursor`）；并探测 `resources/list`（若服务端声明 `capabilities.resources`）。
+   - **检索能力**：匹配 `doc_search`、`doc_keyword_search`、`keyword_search`、`search_docs`、`doc_semantic_search` 等工具名及其 `query` 参数名。
+   - **读取能力**：匹配 `read_document`、`get_doc`、`read_doc`、`get_document` 及其 ID 参数名（如 `docId`、`doc_id`、`id`）；若上述工具缺失但 `resources/read` 可用，回退到 `resources/read`。若连读取能力都没有，显式报错 `UPSTREAM_UNSUPPORTED_CAPABILITY`。
+2. **上游 `isError: true` 与 JSON-RPC `error` 严格分类（绝不把报错文本当成文档正文）**：
+   - 若上游返回 JSON-RPC `error` 对象或 `tools/call` 结果中 `result.isError is True`，**绝不**按文档正文解析；先经 `Redactor` 脱敏，再按窄白名单分类：
+     - 显式鉴权码/文案（HTTP 401/403，或 JSON-RPC 错误码/文案明确包含 `unauthorized` / `forbidden` / `invalid token` / `permission denied`）→ `UPSTREAM_AUTH_FAILED`；
+     - 显式缺失码/文案（MCP 资源不存在码 `-32002`，或错误文案明确匹配 `document not found` / `doc not found` / `resource not found` 且不含鉴权/限流/超时字样）→ `DOC_NOT_FOUND`；
+     - 其余一切上游报错 → 归类为 `UPSTREAM_UNAVAILABLE`（单篇读时进 `errors[]` 且保留原 `known_hashes`，绝不误删）。
+3. **上游正常响应解码优先级**：
+   - **`read_doc` 解码**：
+     1. 优先读取 `result.structuredContent`（若为字典）；
+     2. 否则从 `result.content` 提取全部 `type == "text"` 块拼接（`resources/read` 则读 `result.contents[0].text`）：若整段可解析为 JSON 对象且包含已知文档键（如 `content` / `markdown` / `body` / `text` / `title`），按 JSON 文档对象提取字段；
+     3. 否则视为 Markdown/纯文本正文，若顶部含简单 YAML Frontmatter（`---` 包裹的 `title` / `updatedAt` / `tags` / `mode`）则提取元数据并保留规范化正文。
+   - **`list_docs` / `doc_search` 解码**：
+     1. 优先读取 `result.structuredContent`（数组或含 `docs` / `items` / `results` / `documents` 键的对象）；
+     2. 否则解析 `result.content` 中的文本块为 JSON 数组/对象；若上游返回无法解析为结构化列表的自由自然语言，**显式报 `UPSTREAM_PROTOCOL_ERROR`**（绝不静默退化为空列表 `[]` 以防误触发全量 `missing`）；
+     3. 每条记录均按 §4.2 校验 `doc_id` 与 `source_url`：非法 `doc_id` 丢弃并记入 `warnings`（或在严格列表场景报协议错误），跨源或非法 `source_url` 自动降级为同源合成地址。
 
 ### 5.3 `affine_diff_sync` 的 5 种发现模式决策矩阵
 
 | 调用方入参 | 上游具备全量列表 | 实际 `discovery_mode` | 同步目标集合 | 分页截断与 `missing` 判定规则 |
 | --- | --- | --- | --- | --- |
 | 给了 `doc_ids` | 任意 | `explicit_ids` | `doc_ids` 去重保序 | `truncated=false`；仅对读取明确返回 `DOC_NOT_FOUND` 的已知文档计入 `missing` |
-| 给了 `query` | 任意 | `search_query` | 上游搜索结果（最多 `effective_max_docs` 篇） | `truncated` 为搜索命中被上限截断；**不重读无关的 `known_hashes`**（由透传不变量原样保留在 `next_hashes`/`next_fingerprints`）；仅对目标集中明确 `DOC_NOT_FOUND` 的已知文档计入 `missing` |
-| 均未给 | 是（工具） | `upstream_list` | 持续翻页直至 `next_cursor is None` 或收集超 `effective_max_docs`（每次请求 `limit = min(page_cap, remaining + 1)` 以精确探测是否还有下一页） | 若 `next_cursor is not None` 或收集数 `> effective_max_docs`，则截断到 `effective_max_docs`、设 `truncated=true` 并附 warning；**仅当 `truncated=false` 时**将未出现在全量列表中的 `known_hashes` 计入 `missing`（同时清理孤儿 `pending_hashes`） |
-| 均未给 | 是（resources） | `upstream_resources` | 同 `upstream_list` | 同 `upstream_list` |
+| 给了 `query` | 任意 | `search_query` | 上游搜索结果去重保序（最多 `effective_max_docs` 篇） | `truncated` 为搜索命中被上限截断；**不重读无关的 `known_hashes`**（由透传不变量原样保留在 `next_hashes`/`next_fingerprints`）；仅对目标集中明确 `DOC_NOT_FOUND` 的已知文档计入 `missing` |
+| 均未给 | 是（工具） | `upstream_list` | 持续翻页直至 `next_cursor is None` 或去重后收集超 `effective_max_docs`（跨页按 `doc_id` 去重并保留较新 `updated_at`；记录 `seen_cursors` 并设 `MAX_LIST_PAGES = 50` 硬顶，**出现重复游标、空页带非空游标或超过页数上限时直接报 `UPSTREAM_PROTOCOL_ERROR`，绝不当作正常结束**） | 若 `next_cursor is not None` 或去重收集数 `> effective_max_docs`，则截断到 `effective_max_docs`、设 `truncated=true` 并附 warning；**仅当 `truncated=false` 时**将未出现在全量列表中的 `known_hashes` 计入 `missing`（同时清理孤儿 `pending_hashes`） |
+| 均未给 | 是（resources） | `upstream_resources` | 同 `upstream_list`（同样执行 `seen_cursors` 环检测、`MAX_LIST_PAGES = 50` 与跨页 `doc_id` 去重） | 同 `upstream_list` |
 | 均未给 | 否，且 `known_hashes` 非空 | `known_only` | `known_hashes.keys()`（超 `effective_max_docs` 时按字典序截取并置 `truncated=true` + warning） | 仅对读取明确返回 `DOC_NOT_FOUND` 的文档计入 `missing`；并在 `warnings` 明确提示上游不支持全量列举，无法自动发现新文档 |
 | 均未给 | 否，且 `known_hashes` 为空 | — | 报错 `UPSTREAM_LIST_UNSUPPORTED` | — |
 
@@ -435,13 +462,14 @@ xuanpu-plugins/
 ## 7. 安全边界与独立沙盒硬化
 
 ### 7.1 同源凭据守卫与防 SSRF
-- `config.py` 解析 `AFFINE_BASE_URL` 并冻结 `expected_origin = (scheme, host.lower(), effective_port)`；拒绝带 `user:pass@`、`?query`、`#fragment`、空白、控制字符或非 `http`/`https` 的 URL。
-- `upstream_mcp.py` 强制 `httpx.AsyncClient(follow_redirects=False)`；每次发请求前校验目标 URL 的 Origin 必须完全等于 `expected_origin`，否则抛 `CredentialScopeError`（错误码 `CREDENTIAL_SCOPE_VIOLATION`）并拒绝发出请求。
+- `config.py` 解析 `AFFINE_BASE_URL` 并冻结 `expected_origin = (scheme, host.lower(), effective_port)`；拒绝带 `user:pass@`、`?query`、`#fragment`、空白、控制字符或非 `http`/`https` 的 URL；非回环地址使用 `http://` 时，除非显式设置 `AFFINE_ALLOW_INSECURE_HTTP=true`，否则启动 fail-fast。
+- `upstream_mcp.py` 强制 `httpx.AsyncClient(follow_redirects=False, trust_env=False)`；每次发请求前校验目标 URL 的 Origin 必须完全等于 `expected_origin`，否则抛 `CredentialScopeError`（错误码 `CREDENTIAL_SCOPE_VIOLATION`）并拒绝发出请求。
 - 上游若返回 `3xx` 重定向，不自动跟随，显式报 `UPSTREAM_REDIRECT_BLOCKED`。
 
 ### 7.2 凭据按值脱敏（`redaction.py`）
-- 运行时统一使用 `Redactor(secrets=(affine_token, plugin_access_token))` 包装所有日志输出、上游异常消息与工具错误文本。
-- 当密钥长度 >= 4 时，任意文本中的明文子串（含 URL 编码形态）以及正则匹配的 `Authorization:\s*Bearer\s+\S+` 一律替换为 `[REDACTED]`。
+- 运行时统一使用 `Redactor(secrets=(affine_token, plugin_access_token))` 包装所有日志输出、上游异常消息、工具错误文本、错误 `details` 以及 `warnings`。
+- 当密钥长度 >= 4 时，任意文本中的明文子串（含 URL 编码形态）、忽略大小写的 `Authorization:\s*Bearer\s+\S+` 以及纵深防御正则 `aff_mcp_v1\.\S+` 一律替换为 `[REDACTED]`。
+- 启动校验阶段即便在 `AffineSyncConfig` 尚未构造完成前报错，也严格不打印任何环境变量原值（配合 `hide_input_in_errors=True` + `SecretStr` + 原始 env 预脱敏）。
 
 ### 7.3 有界资源与取消
 - 单篇文档响应上限：`MAX_DOC_BYTES = 20 * 1024 * 1024`（20 MiB），在流式读取阶段实时计数，超限立即中断流并报 `DOC_TOO_LARGE` 进 `errors[]`（绝不把截断正文误算成新哈希覆盖完整文档）。
@@ -462,8 +490,8 @@ xuanpu-plugins/
 按 `xuanpu/v1` 现行规范（`PackageSpec` 要求非空 `spec.skills` 且所有清单模型启用 `extra="forbid"`）：
 - `settings.schema.json` 作为独立伴生文件放在插件根目录，不写入 `xuanpu.yaml`；
 - 插件随包提供 `xuanpu.connector.example.yaml` 参考模板，展示如何将 `affine-sync` 接入任意玄圃业务包的 `spec.connectors` 中（严格遵守 `xuanpu/v1` 校验规则）：
-  - **`transport: stdio` 模式**：只写 `command` 与 `env`（普通值 `{value: ...}`，敏感密钥 `{secret: affine-token}`，密钥名小写连字符 `^[a-z][a-z0-9-]{0,62}$`），不写 `url` / `auth`；
-  - **`transport: remote` 模式**（以注释块给出，避免同清单连接器重名）：只写 `url` 与 `auth: {type: bearer, secret: affine-sync-access-token}`，不写 `command` / `env`；
+  - **`transport: stdio` 模式**：只写 `command` 与 `env`（普通值 `{value: "..."}`——**注意 `EnvValue.value` 严格为字符串类型，数字默认如 `"300"` 必须加引号**；敏感密钥 `{secret: affine-token}`，密钥名小写连字符 `^[a-z][a-z0-9-]{0,62}$`），不写 `url` / `auth`；
+  - **`transport: remote` 模式**（以注释块给出，避免同清单连接器重名）：只写 `url`（使用 `https://` 避免 `validate.py` 对明文 HTTP+auth 告警）、`timeoutSeconds: 180`（避免默认 30s 在百篇文档同步时提前超时）与 `auth: {type: bearer, secret: affine-sync-access-token}`，不写 `command` / `env`；
   - 连接器与 4 个白名单工具全部显式声明 `effect: read`。
 
 ---
@@ -519,11 +547,13 @@ xuanpu-plugins/
    - 验证 `单次传参 > 环境变量 > 默认值` 三级覆盖；
    - 验证 `affine_capabilities` 永不回显 `affine_token`，且上游异常时返回 `connected: false` + 诊断错误。
 5. **安全、会话恢复与错误隔离**：
-   - 跨源重定向被拦截且不携带 Token；`CredentialScopeError` 映射为 `CREDENTIAL_SCOPE_VIOLATION`；
-   - 上游异常文本中包含 `affine_token` / `plugin_access_token` 时被完整脱敏；
+   - 跨源重定向被拦截且不携带 Token；`CredentialScopeError` 映射为 `CREDENTIAL_SCOPE_VIOLATION`；非回环 `http://` 默认启动拒绝；
+   - 启动 `ValidationError`（如非法 `AFFINE_TOKEN` 含换行）绝不在 `stderr` 泄露原始 Token；上游异常/`details`/`warnings` 中的凭据及 `aff_mcp_v1.*` 模式均被脱敏；
+   - 上游 `isError: true` 的 NotFound / Auth / 通用错误被准确分类，绝不把报错文案当作文档正文计算哈希；非 JSON 列表文本报 `UPSTREAM_PROTOCOL_ERROR`；
+   - 分页循环游标（`c1 -> c1`）与跨页重复 `doc_id` 正确处理；
    - 流式响应超 20 MiB 报 `DOC_TOO_LARGE` 进 `errors[]` 且保留旧指纹不进 `missing`；
-   - 过期 `Mcp-Session-Id` 404 自动重握手一次后成功，不误判 `DOC_NOT_FOUND`；
-   - HTTP 端点校验非法 `Origin` 返回 `403`、非法 Bearer 返回 `401`、超 4 MiB 请求体返回 `413`、非回环地址无 `PLUGIN_ACCESS_TOKEN` 启动 fail-fast。
+   - 并发 4 路读取同时遭遇过期 `Mcp-Session-Id` 404 时仅触发 **1 次**单飞重握手并全部重试成功，不误判 `DOC_NOT_FOUND`；
+   - `stdio` 超 4 MiB 无换行输入不 OOM 且不污染下一帧；HTTP 端点校验 `DELETE /mcp` 返回 `405`（经鉴权）、`Content-Type` 415、`Accept` 406、非法 `Origin` 403、非法 Bearer 401、超 4 MiB 请求体 413、非回环地址无 `PLUGIN_ACCESS_TOKEN` 启动 fail-fast。
 6. **双传输端到端与门禁**：
    - 真实子进程跑 `affine-sync-mcp --transport stdio` 完成 `initialize → tools/list → affine_diff_sync` 全链路；
    - ASGI 客户端对着 `POST /mcp` 与 `GET /healthz` 完成 Streamable HTTP 全链路；
