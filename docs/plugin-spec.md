@@ -63,14 +63,32 @@ plugins/<plugin-name>/
 | `x-env` | `str`（`^[A-Z][A-Z0-9_]{0,127}$`） | 是 | 注入到插件沙盒的环境变量名 |
 | `x-secret` | `bool` | 是 | 是否为敏感凭据（Token、API Key、密码等） |
 | `x-group` | `str`（可选，如 `"connection"` / `"sync"` / `"advanced"`） | 否 | 供宿主在设置页分组折叠展示 |
+| `x-pattern-message` | `{"zh-CN": str, "en-US": str}` | 声明 `pattern` 时推荐 | 正则校验失败时展示给用户的人类可读提示（避免直接暴露正则源码） |
 
-### 3.3 敏感字段强制规则
+### 3.3 支持的字段类型、语义格式与正则规则（前后端双端强校验）
+
+宿主渲染插件 Settings 表单与后端落盘保存时，**必须前后端一致执行**以下类型、格式、范围与正则校验：
+
+| JSON Schema 定义 | 前端控件与输入限制 | 双端校验规则 |
+| --- | --- | --- |
+| `type: "integer"` | `<input type="number" step="1" inputmode="numeric">` | 严格整数（拒绝非数字字符串与小数），校验 `minimum` / `maximum` / `multipleOf` |
+| `type: "number"` | `<input type="number" step="any" inputmode="decimal">` | 严格有限数值（拒绝非数字字符串、`NaN`/`Infinity`），校验 `minimum` / `maximum` |
+| `type: "boolean"` | 复选框（必填）或三态下拉（选填） | 严格布尔值 |
+| `type: "string"`（无 `enum`） | 文本或 `x-secret: true` 时 `type="password"` | 校验 `minLength` / `maxLength`、`format`、`pattern` |
+| `type: "string"` + `enum` | `<select>` 下拉框 | 仅允许命中枚举值 |
+| `type: "array"` + `items.enum` | `<select multiple>` 多选 | 仅允许数组且每项命中枚举，校验 `minItems` / `maxItems` / `uniqueItems` |
+| `format: "email"` | `<input type="email">` | 严格邮箱格式（含 `@` 与合法域名，拒收普通文本与空白） |
+| `format: "uri"` | `<input type="url">` | 合法 `http://` / `https://` URI，含主机名、无空白控制字符 |
+| `format: "hostname"` / `"ipv4"` / `"uuid"` / `"date"` / `"date-time"` | 对应原生控件（`date` / `datetime-local` / `text`） | 按 RFC/ISO 标准格式校验 |
+| `pattern` | 浏览器与前端 JS 实时校验 + 后端 Python `re` 复核 | 须为 **ECMA-262 与 Python `re` 交集的安全正则**（禁止反向引用、零宽断言及嵌套量词 ReDoS）；不匹配时优先展示 `x-pattern-message` |
+
+### 3.4 敏感字段强制规则
 凡 `x-secret: true` 的字段：
 1. 必须同时声明标准 JSON Schema 属性 `"writeOnly": true`；
 2. 宿主必须存入加密密钥保管库（如 `SecretVault`），UI 只允许覆盖写入、禁止回显明文；
 3. 插件内部必须用 `pydantic.SecretStr` 承载，禁止出现在日志、异常消息、工具错误 `details`、`warnings` 及能力探活响应中（探活仅可返回 `<field>_configured: true|false`）。
 
-### 3.4 配置覆盖优先级
+### 3.5 配置覆盖优先级
 当某个参数（如 `min_quiet_seconds`、`max_docs`）既在 `settings.schema.json` 声明，又允许在单次 MCP 工具调用中按需覆盖时，必须遵守统一三级优先级：
 1. **单次工具调用显式传参**（例如手动触发「立即同步」传 `min_quiet_seconds=0`）；
 2. **运行时注入设置**（`x-env` 环境变量，来自宿主插件 Settings）；
@@ -78,7 +96,7 @@ plugins/<plugin-name>/
 
 超出硬顶或类型不合法的显式入参一律返回 JSON-RPC `-32602`，禁止静默截断或回退默认值。
 
-### 3.5 运维部署级变量（不进 `settings.schema.json`）
+### 3.6 运维部署级变量（不进 `settings.schema.json`）
 监听地址、端口、容器访问密钥等基础设施变量由部署编排层注入，不暴露给普通业务设置表单：
 - `PLUGIN_HOST`（默认 `127.0.0.1`）
 - `PLUGIN_PORT`（默认 `8765`）

@@ -50,6 +50,10 @@ def test_settings_schema_valid_draft_2020_12() -> None:
         assert isinstance(field_schema.get("x-description"), dict), f"{name} 缺少 x-description"
         assert isinstance(field_schema.get("x-env"), str), f"{name} 缺少 x-env"
         assert isinstance(field_schema.get("x-secret"), bool), f"{name} 缺少 x-secret"
+        if "pattern" in field_schema:
+            pm = field_schema.get("x-pattern-message")
+            assert isinstance(pm, dict), f"{name} 声明了 pattern，应附带 x-pattern-message"
+            assert "zh-CN" in pm and "en-US" in pm
 
 
 def test_config_rejects_non_loopback_http_by_default() -> None:

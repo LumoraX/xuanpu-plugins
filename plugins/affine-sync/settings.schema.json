@@ -17,6 +17,10 @@
       "minLength": 8,
       "maxLength": 2048,
       "pattern": "^https?://[^\\s/@]+(?::[0-9]{1,5})?(?:/[^\\s?#]*)?$",
+      "x-pattern-message": {
+        "zh-CN": "请输入合法的 http:// 或 https:// 地址，不能包含用户名、口令、查询参数或空格",
+        "en-US": "Enter a valid http:// or https:// URL without credentials, query parameters, or spaces"
+      },
       "x-label": {
         "zh-CN": "AFFiNE 服务地址",
         "en-US": "AFFiNE Base URL"
@@ -34,6 +38,10 @@
       "minLength": 1,
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "x-pattern-message": {
+        "zh-CN": "Workspace ID 仅允许 1–128 位字母、数字、下划线或连字符",
+        "en-US": "Workspace ID must be 1–128 letters, digits, underscores, or hyphens"
+      },
       "x-label": {
         "zh-CN": "Workspace ID",
         "en-US": "Workspace ID"
